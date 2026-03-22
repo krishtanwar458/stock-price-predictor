@@ -19,7 +19,6 @@ def article_age_days(published_at: str) -> float | None:
         return None
 
 
-
 def filter_news_with_llm(ticker: str, articles: List[Dict]) -> Dict:
     """
     Filters and ranks news articles using an LLM based on:
@@ -75,6 +74,32 @@ RECENCY RULES:
    earnings, revenue, margins, guidance, demand, supply chain,
    regulation, management changes, valuation, financing, debt,
    competition, or major business/product developments.
+
+IMPORTANT:
+Articles describing major capital expenditure, infrastructure expansion,
+large-scale investments, major long-term supply agreements, acquisitions,
+or significant funding decisions MUST be treated as stock-relevant,
+even if the short-term stock impact is unclear or the article is partly framed
+through ETFs, sector themes, market context, or political commentary.
+
+Material strategic corporate actions should usually be classified as at least "medium" if recent.
+
+If an article describes a very large strategic corporate action, financing commitment,
+or expansion plan involving the company, do not discard it merely because another article
+covers valuation or analyst commentary.
+
+When choosing between articles, prefer:
+1. direct company actions and commitments
+2. then earnings / guidance / valuation commentary
+3. then broader thematic or market framing
+
+RECENCY CONSTRAINT FOR THIS RULE:
+- Within last 14 days → classify at least "medium"
+- Within last 15–30 days → classify "medium" ONLY if clearly material
+- Older than 30 days → treat normally (likely "low" or "irrelevant")
+
+Do NOT discard recent major strategic corporate actions just because the headline includes
+ETF, market, or thematic wording.
 
 6. DO NOT invent facts.
    Only use:
