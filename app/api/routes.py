@@ -1,0 +1,118 @@
+from fastapi import APIRouter, HTTPException, Query
+import pandas as pd
+import numpy as np
+
+from app.services.market_data import get_price_history
+from app.services.indicators import calculate_indicators
+from app.services.signals import generate_signal
+
+router = APIRouter()
+
+
+@router.get("/")
+def root():
+    return {"message": "Stock Price Predictor API is running"}
+
+
+@router.get("/health")
+def health_check():
+    return {"status": "ok"}
+
+
+@router.get("/price-history")
+def price_history(
+    ticker: str = Query(..., min_length=1, description="Ticker, e.g. AAPL or 000001"),
+    period: str = Query("1y", description="Examples: 1mo, 3mo, 6mo, 1y, 2y, 5y, max"),
+    interval: str = Query("1d", description="Examples: 1d, 1wk, 1mo"),
+    provider: str = Query("auto", description="auto, yahoo, akshare"),
+):
+    try:
+        return get_price_history(
+            ticker=ticker,
+            period=period,
+            interval=interval,
+            provider=provider,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Unexpected server error: {str(exc)}")
+
+
+@router.get("/indicators")
+def indicators(
+    ticker: str = Query(...),
+    period: str = Query("1y"),
+    interval: str = Query("1d"),
+    provider: str = Query("auto"),
+):
+    try:
+        raw_data = get_price_history(
+            ticker=ticker,
+            period=period,
+            interval=interval,
+            provider=provider,
+        )
+
+        df = pd.DataFrame(raw_data["data"])
+        df = calculate_indicators(df)
+
+        # Convert invalid JSON float values to real Python None
+        df = df.replace([np.inf, -np.inf], np.nan)
+        df = df.astype(object)
+        df = df.where(pd.notna(df), None)
+
+        series = df.to_dict(orient="records")
+        latest_row = series[-1] if series else {}
+
+        return {
+            "ticker": ticker,
+            "provider": raw_data["provider"],
+            "series": series,
+            "latest": latest_row,
+        }
+
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Indicators endpoint failed: {str(exc)}")
+
+@router.get("/signal")
+def signal(
+    ticker: str = Query(...),
+    period: str = Query("1y"),
+    interval: str = Query("1d"),
+    provider: str = Query("auto"),
+):
+    try:
+        raw_data = get_price_history(
+            ticker=ticker,
+            period=period,
+            interval=interval,
+            provider=provider,
+        )
+
+        df = pd.DataFrame(raw_data["data"])
+        df = calculate_indicators(df)
+
+        # Convert invalid JSON float values to real Python None
+        df = df.replace([np.inf, -np.inf], np.nan)
+        df = df.astype(object)
+        df = df.where(pd.notna(df), None)
+
+        series = df.to_dict(orient="records")
+        latest_row = series[-1] if series else {}
+
+        signal_output = generate_signal(latest_row)
+
+        return {
+            "ticker": ticker,
+            "provider": raw_data["provider"],
+            "latest": latest_row,
+            "signal_analysis": signal_output,
+        }
+
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Signal endpoint failed: {str(exc)}")
