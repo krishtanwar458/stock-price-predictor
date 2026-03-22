@@ -5,6 +5,8 @@ import numpy as np
 from app.services.market_data import get_price_history
 from app.services.indicators import calculate_indicators
 from app.services.signals import generate_signal
+from app.services.news import fetch_news
+from app.services.llm_news_filter import filter_news_with_llm
 
 router = APIRouter()
 
@@ -116,3 +118,27 @@ def signal(
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Signal endpoint failed: {str(exc)}")
+    
+@router.get("/news")
+def news(ticker: str = Query(...)):
+    try:
+        articles = fetch_news(ticker)
+        return {
+            "ticker": ticker,
+            "articles": articles,
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"News endpoint failed: {str(exc)}")
+    
+@router.get("/news-filtered")
+def news_filtered(ticker: str):
+    try:
+        articles = fetch_news(ticker)
+        result = filter_news_with_llm(ticker, articles)
+        return {
+            "ticker": ticker,
+            "filtered_articles": result["filtered_articles"],
+            "summary": result["summary"],
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))

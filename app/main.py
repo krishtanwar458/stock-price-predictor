@@ -8,3 +8,5 @@ app = FastAPI(
 )
 
 app.include_router(router)
+
+#http://127.0.0.1:8000/docs
