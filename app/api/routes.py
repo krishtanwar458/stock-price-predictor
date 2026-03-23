@@ -7,6 +7,8 @@ from app.services.indicators import calculate_indicators
 from app.services.signals import generate_signal
 from app.services.news import fetch_news
 from app.services.llm_news_filter import filter_news_with_llm
+from app.services.news_sentiment import get_news_sentiment
+from app.services.final_analysis import analyze_combined_signal
 
 router = APIRouter()
 
@@ -142,3 +144,82 @@ def news_filtered(ticker: str):
         }
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
+
+@router.get("/news-sentiment")
+def news_sentiment(ticker: str = Query(...)):
+    try:
+        articles = fetch_news(ticker)
+        filtered_result = filter_news_with_llm(ticker, articles)
+
+        sentiment_result = get_news_sentiment(
+            ticker=ticker,
+            filtered_articles=filtered_result["filtered_articles"],
+            summary=filtered_result["summary"],
+        )
+
+        return {
+            "ticker": ticker,
+            "filtered_articles": filtered_result["filtered_articles"],
+            "news_summary": filtered_result["summary"],
+            "news_sentiment": sentiment_result,
+        }
+
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"News sentiment endpoint failed: {str(exc)}")
+
+@router.get("/analyze")
+def analyze(
+    ticker: str = Query(...),
+    period: str = Query("1y"),
+    interval: str = Query("1d"),
+    provider: str = Query("auto"),
+):
+    try:
+        raw_data = get_price_history(
+            ticker=ticker,
+            period=period,
+            interval=interval,
+            provider=provider,
+        )
+
+        df = pd.DataFrame(raw_data["data"])
+        df = calculate_indicators(df)
+
+        df = df.replace([np.inf, -np.inf], np.nan)
+        df = df.astype(object)
+        df = df.where(pd.notna(df), None)
+
+        series = df.to_dict(orient="records")
+        latest_row = series[-1] if series else {}
+
+        technical_result = generate_signal(latest_row)
+
+        raw_articles = fetch_news(ticker)
+        filtered_result = filter_news_with_llm(ticker, raw_articles)
+
+        news_sentiment = get_news_sentiment(
+            ticker=ticker,
+            filtered_articles=filtered_result["filtered_articles"],
+            summary=filtered_result["summary"],
+        )
+
+        final_analysis = analyze_combined_signal(
+            technical_result=technical_result,
+            news_sentiment=news_sentiment,
+        )
+
+        return {
+            "ticker": ticker,
+            "provider": raw_data["provider"],
+            "latest": latest_row,
+            "technical_analysis": technical_result,
+            "filtered_articles": filtered_result["filtered_articles"],
+            "news_summary": filtered_result["summary"],
+            "news_sentiment": news_sentiment,
+            "final_analysis": final_analysis,
+        }
+
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Analyze endpoint failed: {str(exc)}")

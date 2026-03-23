@@ -18,9 +18,7 @@ def generate_signal(latest_row: Dict[str, Any]) -> Dict[str, Any]:
     bb_upper = latest_row.get("bb_upper")
     bb_lower = latest_row.get("bb_lower")
 
-    # -------------------------
     # Trend
-    # -------------------------
     if _is_valid(close) and _is_valid(sma_20):
         if close > sma_20:
             score += 1
@@ -45,9 +43,7 @@ def generate_signal(latest_row: Dict[str, Any]) -> Dict[str, Any]:
             score -= 1
             reasons.append("SMA 20 is below SMA 50, indicating bearish trend structure.")
 
-    # -------------------------
     # Momentum
-    # -------------------------
     if _is_valid(macd) and _is_valid(macd_signal):
         if macd > macd_signal:
             score += 1
@@ -56,9 +52,7 @@ def generate_signal(latest_row: Dict[str, Any]) -> Dict[str, Any]:
             score -= 1
             reasons.append("MACD is below the signal line, showing weakening momentum or bearish pressure.")
 
-    # -------------------------
     # RSI
-    # -------------------------
     if _is_valid(rsi_14):
         if rsi_14 < 30:
             score += 1
@@ -67,9 +61,7 @@ def generate_signal(latest_row: Dict[str, Any]) -> Dict[str, Any]:
             score -= 1
             reasons.append("RSI is above 70, which suggests overbought conditions and upside caution.")
 
-    # -------------------------
-    # Bollinger context
-    # -------------------------
+    # Bollinger bands
     if _is_valid(close) and _is_valid(bb_lower):
         if close < bb_lower:
             score += 1
@@ -80,9 +72,7 @@ def generate_signal(latest_row: Dict[str, Any]) -> Dict[str, Any]:
             score -= 1
             reasons.append("Close is above the upper Bollinger Band, which may indicate overextension.")
 
-    # -------------------------
     # Final signal mapping
-    # -------------------------
     if score >= 3:
         signal = "BUY"
     elif score <= -3:
@@ -93,9 +83,7 @@ def generate_signal(latest_row: Dict[str, Any]) -> Dict[str, Any]:
     # Max absolute score in current v1 logic = 6
     confidence = round(abs(score) / 6, 2)
 
-    # -------------------------
     # Risk assessment
-    # -------------------------
     risk = "LOW"
 
     if (_is_valid(rsi_14) and (rsi_14 > 75 or rsi_14 < 25)) or \
@@ -117,9 +105,12 @@ def generate_signal(latest_row: Dict[str, Any]) -> Dict[str, Any]:
         if (trend_bullish and macd_bearish) or (trend_bearish and macd_bullish):
             risk = "MEDIUM"
 
+    normalized_score = round(score / 6, 3)
+
     return {
         "signal": signal,
         "score": score,
+        "normalized_score": normalized_score,
         "confidence": confidence,
         "risk": risk,
         "reasons": reasons,
