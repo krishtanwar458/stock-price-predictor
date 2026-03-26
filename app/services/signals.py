@@ -73,9 +73,9 @@ def generate_signal(latest_row: Dict[str, Any]) -> Dict[str, Any]:
             reasons.append("Close is above the upper Bollinger Band, which may indicate overextension.")
 
     # Final signal mapping
-    if score >= 3:
+    if score <= -3:
         signal = "BUY"
-    elif score <= -3:
+    elif score >= 3:
         signal = "SELL"
     else:
         signal = "HOLD"
