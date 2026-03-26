@@ -30,17 +30,20 @@ TICKERS: List[str] = [
     # Energy
     "XOM", "CVX", "OXY",
 
-    # ETFs (VERY IMPORTANT)
+    # ETFs
     "SPY", "QQQ", "IWM", "XLF", "XLK",
 
     # India
     "RELIANCE.NS", "TCS.NS", "INFY.NS", "HDFCBANK.NS", "ICICIBANK.NS", "SBIN.NS",
 
     # Volatile / small caps
-    "SOFI", "AFRM", "UPST"
+    "SOFI", "AFRM", "UPST",
 ]
 
 BENCHMARK_TICKERS = ["SPY", "QQQ"]
+TARGET_HORIZON_DAYS = 5
+VOL_THRESHOLD_MULT = 1.0
+MIN_ABS_TARGET_THRESHOLD = 0.01
 
 
 def fetch_history(ticker: str, period: str = "2y", interval: str = "1d") -> pd.DataFrame:
@@ -82,8 +85,6 @@ def fetch_history(ticker: str, period: str = "2y", interval: str = "1d") -> pd.D
     return df[["date", "open", "high", "low", "close", "adj_close", "volume"]].copy()
 
 
-# === Benchmark context helpers ===
-
 def build_benchmark_context(period: str = "2y", interval: str = "1d") -> pd.DataFrame:
     benchmark_frames = []
 
@@ -92,17 +93,23 @@ def build_benchmark_context(period: str = "2y", interval: str = "1d") -> pd.Data
         bench_df = calculate_indicators(bench_df)
 
         eps = 1e-9
+        bench_df[f"{benchmark.lower()}_ret_3d_past"] = bench_df["close"].pct_change(3)
         bench_df[f"{benchmark.lower()}_ret_5d_past"] = bench_df["close"].pct_change(5)
         bench_df[f"{benchmark.lower()}_ret_20d_past"] = bench_df["close"].pct_change(20)
         bench_df[f"{benchmark.lower()}_volatility_20d"] = bench_df["close"].pct_change().rolling(20).std()
         bench_df[f"{benchmark.lower()}_trend_strength"] = bench_df["close"] / (bench_df["sma_200"] + eps) - 1
+        bench_df[f"{benchmark.lower()}_close_to_sma50"] = bench_df["close"] / (bench_df["sma_50"] + eps) - 1
+        bench_df[f"{benchmark.lower()}_sma20_to_sma50"] = bench_df["sma_20"] / (bench_df["sma_50"] + eps) - 1
 
         keep_cols = [
             "date",
+            f"{benchmark.lower()}_ret_3d_past",
             f"{benchmark.lower()}_ret_5d_past",
             f"{benchmark.lower()}_ret_20d_past",
             f"{benchmark.lower()}_volatility_20d",
             f"{benchmark.lower()}_trend_strength",
+            f"{benchmark.lower()}_close_to_sma50",
+            f"{benchmark.lower()}_sma20_to_sma50",
         ]
         benchmark_frames.append(bench_df[keep_cols].copy())
 
@@ -120,14 +127,12 @@ def add_benchmark_context(df: pd.DataFrame, benchmark_context: pd.DataFrame) -> 
     return df
 
 
-
 def add_future_returns(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
     df["ret_1d"] = df["close"].shift(-1) / df["close"] - 1
     df["ret_3d"] = df["close"].shift(-3) / df["close"] - 1
     df["ret_5d"] = df["close"].shift(-5) / df["close"] - 1
     return df
-
 
 
 def add_engineered_features(df: pd.DataFrame) -> pd.DataFrame:
@@ -146,15 +151,22 @@ def add_engineered_features(df: pd.DataFrame) -> pd.DataFrame:
     df["dist_to_bb_upper"] = df["bb_upper"] / (df["close"] + eps) - 1
     df["dist_to_bb_lower"] = df["close"] / (df["bb_lower"] + eps) - 1
 
-    # Regime / context features
+    df["ret_1d_past"] = df["close"].pct_change(1)
+    df["ret_3d_past"] = df["close"].pct_change(3)
     df["ret_5d_past"] = df["close"].pct_change(5)
     df["ret_20d_past"] = df["close"].pct_change(20)
+
+    df["volatility_5d"] = df["close"].pct_change().rolling(5).std()
     df["volatility_20d"] = df["close"].pct_change().rolling(20).std()
+
     df["trend_strength"] = df["close"] / (df["sma_200"] + eps) - 1
     df["vol_ratio_20d"] = df["volume"] / (df["volume"].rolling(20).mean() + eps)
 
-    return df
+    df["intraday_range_pct"] = (df["high"] - df["low"]) / (df["close"] + eps)
+    df["close_to_20d_high"] = df["close"] / (df["close"].rolling(20).max() + eps) - 1
+    df["close_to_20d_low"] = df["close"] / (df["close"].rolling(20).min() + eps) - 1
 
+    return df
 
 
 def add_rule_based_score(df: pd.DataFrame) -> pd.DataFrame:
@@ -176,14 +188,24 @@ def add_rule_based_score(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-
-def add_target(df: pd.DataFrame, buy_threshold: float = 0.02, sell_threshold: float = -0.02) -> pd.DataFrame:
+def add_target(
+    df: pd.DataFrame,
+    horizon_days: int = TARGET_HORIZON_DAYS,
+    vol_threshold_mult: float = VOL_THRESHOLD_MULT,
+    min_abs_threshold: float = MIN_ABS_TARGET_THRESHOLD,
+) -> pd.DataFrame:
     df = df.copy()
+
+    if horizon_days != 5:
+        raise ValueError("Current pipeline supports TARGET_HORIZON_DAYS = 5 only.")
+
+    dynamic_threshold = vol_threshold_mult * df["volatility_20d"] * np.sqrt(horizon_days)
+    df["target_threshold"] = np.maximum(dynamic_threshold, min_abs_threshold)
 
     df["target"] = np.select(
         [
-            df["ret_5d"] >= buy_threshold,
-            df["ret_5d"] <= sell_threshold,
+            df["ret_5d"] >= df["target_threshold"],
+            df["ret_5d"] <= -df["target_threshold"],
         ],
         ["BUY", "SELL"],
         default="HOLD",
@@ -191,8 +213,6 @@ def add_target(df: pd.DataFrame, buy_threshold: float = 0.02, sell_threshold: fl
 
     df["target_code"] = df["target"].map({"SELL": -1, "HOLD": 0, "BUY": 1})
     return df
-
-
 
 
 def build_dataset_for_ticker(
@@ -206,10 +226,10 @@ def build_dataset_for_ticker(
     df = add_future_returns(df)
     df = add_engineered_features(df)
     df = add_benchmark_context(df, benchmark_context)
+    df["ticker"] = ticker
     df = add_rule_based_score(df)
     df = add_target(df)
 
-    df["ticker"] = ticker
     df["date"] = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
 
     feature_cols = [
@@ -238,24 +258,37 @@ def build_dataset_for_ticker(
         "bb_position",
         "dist_to_bb_upper",
         "dist_to_bb_lower",
+        "ret_1d_past",
+        "ret_3d_past",
         "ret_5d_past",
         "ret_20d_past",
+        "volatility_5d",
         "volatility_20d",
         "trend_strength",
         "vol_ratio_20d",
+        "intraday_range_pct",
+        "close_to_20d_high",
+        "close_to_20d_low",
+        "spy_ret_3d_past",
         "spy_ret_5d_past",
         "spy_ret_20d_past",
         "spy_volatility_20d",
         "spy_trend_strength",
+        "spy_close_to_sma50",
+        "spy_sma20_to_sma50",
+        "qqq_ret_3d_past",
         "qqq_ret_5d_past",
         "qqq_ret_20d_past",
         "qqq_volatility_20d",
         "qqq_trend_strength",
+        "qqq_close_to_sma50",
+        "qqq_sma20_to_sma50",
         "raw_rule_score",
         "normalized_rule_score",
         "ret_1d",
         "ret_3d",
         "ret_5d",
+        "target_threshold",
         "target",
         "target_code",
     ]
@@ -264,7 +297,6 @@ def build_dataset_for_ticker(
     out = out.replace([np.inf, -np.inf], np.nan)
     out = out.dropna()
     return out
-
 
 
 def summarize_targets(dataset: pd.DataFrame) -> None:
@@ -276,6 +308,8 @@ def summarize_targets(dataset: pd.DataFrame) -> None:
     print("\n=== Mean Forward Returns by Target ===")
     print(dataset.groupby("target")[["ret_1d", "ret_3d", "ret_5d"]].mean())
 
+    print("\n=== Mean Target Threshold by Class ===")
+    print(dataset.groupby("target")["target_threshold"].mean())
 
 
 def main() -> None:
