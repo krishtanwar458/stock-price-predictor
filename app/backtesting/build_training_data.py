@@ -126,6 +126,23 @@ def add_benchmark_context(df: pd.DataFrame, benchmark_context: pd.DataFrame) -> 
     df = df.merge(benchmark_context, on="date", how="left")
     return df
 
+def add_cross_asset_features(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.copy()
+    eps = 1e-9
+
+    df["spy_vs_stock_ret_5d"] = df["ret_5d_past"] - df["spy_ret_5d_past"]
+    df["spy_vs_stock_ret_20d"] = df["ret_20d_past"] - df["spy_ret_20d_past"]
+    df["qqq_vs_stock_ret_5d"] = df["ret_5d_past"] - df["qqq_ret_5d_past"]
+    df["qqq_vs_stock_ret_20d"] = df["ret_20d_past"] - df["qqq_ret_20d_past"]
+
+    df["spy_vs_stock_trend"] = df["trend_strength"] - df["spy_trend_strength"]
+    df["qqq_vs_stock_trend"] = df["trend_strength"] - df["qqq_trend_strength"]
+
+    df["volatility_vs_spy"] = df["volatility_20d"] / (df["spy_volatility_20d"] + eps)
+    df["volatility_vs_qqq"] = df["volatility_20d"] / (df["qqq_volatility_20d"] + eps)
+
+    return df
+
 
 def add_future_returns(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
@@ -226,6 +243,7 @@ def build_dataset_for_ticker(
     df = add_future_returns(df)
     df = add_engineered_features(df)
     df = add_benchmark_context(df, benchmark_context)
+    df = add_cross_asset_features(df)
     df["ticker"] = ticker
     df = add_rule_based_score(df)
     df = add_target(df)
@@ -291,6 +309,14 @@ def build_dataset_for_ticker(
         "target_threshold",
         "target",
         "target_code",
+        "spy_vs_stock_ret_5d",
+        "spy_vs_stock_ret_20d",
+        "qqq_vs_stock_ret_5d",
+        "qqq_vs_stock_ret_20d",
+        "spy_vs_stock_trend",
+        "qqq_vs_stock_trend",
+        "volatility_vs_spy",
+        "volatility_vs_qqq",
     ]
 
     out = df[feature_cols].copy()
